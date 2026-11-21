@@ -412,6 +412,46 @@ def test_dark_mode_enforced():
     assert "color-scheme: dark" in resp.text, "CSS must declare color-scheme: dark"
 
 
+def test_vercel_deployment_manifest_integrity():
+    """Regression test preventing Vercel 500 FUNCTION_INVOCATION_FAILED due to pyproject.toml vs requirements.txt conflicts."""
+    import tomllib
+
+    req_path = ROOT_DIR / "requirements.txt"
+    pyproject_path = ROOT_DIR / "pyproject.toml"
+    vercelignore_path = ROOT_DIR / ".vercelignore"
+
+    # 1. requirements.txt and pyproject.toml must declare identical production dependencies
+    req_deps = [
+        line.strip()
+        for line in req_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert len(req_deps) > 0, "requirements.txt must not be empty"
+
+    pyproject_data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    pyproject_deps = pyproject_data.get("project", {}).get("dependencies", [])
+    assert sorted(req_deps) == sorted(pyproject_deps), (
+        "pyproject.toml [project].dependencies must match requirements.txt so Vercel uv builds never resolve an empty environment"
+    )
+
+    # 2. .vercelignore must exclude pyproject.toml to avoid the unlocked dual-manifest conflict (vercel/vercel#14041)
+    vercelignore_lines = {
+        line.strip()
+        for line in vercelignore_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert "pyproject.toml" in vercelignore_lines, (
+        "pyproject.toml must be listed in .vercelignore so Vercel installs production dependencies from requirements.txt"
+    )
+
+    # 3. Verify Vercel ASGI entrypoint (api/index.py) exposes app/handler and serves GET /
+    import api.index as vercel_entry
+    assert hasattr(vercel_entry, "app") and hasattr(vercel_entry, "handler")
+    client = TestClient(vercel_entry.app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+
+
 if __name__ == "__main__":
     test_spanish_prediction_high_negative()
     test_spanish_prediction_high_positive()
@@ -426,6 +466,7 @@ if __name__ == "__main__":
     test_secondary_emotion_path()
     test_intensity_display()
     test_dark_mode_enforced()
+    test_vercel_deployment_manifest_integrity()
     test_adversarial_neutral_sentences_rejected_by_matcher()
     test_adversarial_core_emotion_vocabulary()
     test_adversarial_negation_handling()

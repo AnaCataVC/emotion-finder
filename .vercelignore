@@ -6,11 +6,16 @@ __pycache__
 # Development, tests, and documentation
 tests
 docs
+scripts
+pyproject.toml
+requirements-dev.txt
 
 # Training data (trained models are serialized in models/)
 data
 *.csv
 
-# Git metadata
+# Git and AI agent metadata
 .git
 .github
+.githooks
+.agents

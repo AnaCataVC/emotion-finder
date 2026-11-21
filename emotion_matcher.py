@@ -8,6 +8,7 @@ the app jumps straight to that emotion, while keeping the 4-step somatic decisio
 tree available as an exploratory fallback.
 """
 
+import os
 from typing import Dict, Tuple, List, Any
 import nltk
 from nltk.corpus import stopwords
@@ -16,14 +17,15 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 from decision_tree import QUADRANTS, get_quadrant_emotions
 
-# Ensure NLTK stopwords are available
-try:
-    nltk.data.find("corpora/stopwords")
-except LookupError:
+# Ensure NLTK stopwords are available locally (skip network download on Vercel read-only runtime)
+if not os.environ.get("VERCEL"):
     try:
-        nltk.download("stopwords", quiet=True)
-    except Exception:
-        pass
+        nltk.data.find("corpora/stopwords")
+    except LookupError:
+        try:
+            nltk.download("stopwords", quiet=True)
+        except Exception:
+            pass
 
 # Minimum cosine similarity threshold to skip the manual tree.
 # Calibrated with stopword filtering so neutral/out-of-domain sentences
