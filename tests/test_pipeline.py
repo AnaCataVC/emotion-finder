@@ -19,8 +19,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from html.parser import HTMLParser
 import json
-import re
 
 import decision_tree
 import inference
@@ -28,6 +28,20 @@ import emotion_matcher
 from starlette.testclient import TestClient
 
 from main import app
+
+
+def _extract_hx_vals(html_text: str) -> list[dict]:
+    """Extract and parse all hx-vals JSON attributes, handling any valid HTML quoting/escaping."""
+    values: list[dict] = []
+
+    class _Parser(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            for name, value in attrs:
+                if name == "hx-vals" and value:
+                    values.append(json.loads(value))
+
+    _Parser().feed(html_text)
+    return values
 
 
 def test_spanish_prediction_high_negative():
@@ -216,11 +230,10 @@ def test_webapp_endpoints():
     # 3b. POST /predict (weak text-similarity match shows the quadrant confirmation step first)
     resp_fallback = client.post("/predict", data={"text": "tengo rabia", "lang": "es"})
     assert resp_fallback.status_code == 200
-    matches = re.findall(r"hx-vals='([^']+)'", resp_fallback.text)
+    matches = _extract_hx_vals(resp_fallback.text)
     assert len(matches) >= 1, f"Expected at least 1 button with hx-vals, got {len(matches)}"
     confirm_quadrant = None
-    for val_str in matches:
-        parsed = json.loads(val_str)
+    for parsed in matches:
         assert "quadrant" in parsed
         assert parsed["path"] == "", "Confirmation step buttons should jump to the tree root"
         if not parsed.get("rejected_quadrant"):
@@ -232,10 +245,9 @@ def test_webapp_endpoints():
         "quadrant": confirm_quadrant, "path": "", "lang": "es", "step": "2",
     })
     assert resp_confirmed.status_code == 200
-    matches_q1 = re.findall(r"hx-vals='([^']+)'", resp_confirmed.text)
+    matches_q1 = _extract_hx_vals(resp_confirmed.text)
     assert len(matches_q1) >= 2, f"Expected at least 2 buttons with hx-vals, got {len(matches_q1)}"
-    for val_str in matches_q1:
-        parsed = json.loads(val_str)
+    for parsed in matches_q1:
         assert parsed["path"] in ["yes", "no"]
 
     # 4. POST /predict (Low confidence / uncertain fallback)
@@ -247,10 +259,9 @@ def test_webapp_endpoints():
     resp_tree = client.post("/tree", data={"quadrant": "alta_positiva", "path": "yes", "lang": "es", "step": "3"})
     assert resp_tree.status_code == 200
     assert "/tree" in resp_tree.text
-    matches_tree = re.findall(r"hx-vals='([^']+)'", resp_tree.text)
+    matches_tree = _extract_hx_vals(resp_tree.text)
     assert len(matches_tree) >= 2
-    for val_str in matches_tree:
-        parsed = json.loads(val_str)
+    for parsed in matches_tree:
         assert parsed["path"] in ["yes.yes", "yes.no"]
 
     # 6. POST /tree (Reaching leaf emotion)
@@ -273,8 +284,8 @@ def test_secondary_emotion_path():
     resp = client.post("/predict", data={"text": "I feel like celebrating", "lang": "en"})
     assert resp.status_code == 200
     assert "Does that match how you feel?" in resp.text
-    matches = re.findall(r"hx-vals='([^']+)'", resp.text)
-    reject_vals = [json.loads(m) for m in matches if json.loads(m).get("rejected_quadrant")]
+    matches = _extract_hx_vals(resp.text)
+    reject_vals = [m for m in matches if m.get("rejected_quadrant")]
     assert len(reject_vals) == 1
     assert reject_vals[0]["quadrant"] == res["runner_up_quadrant"]
     assert reject_vals[0]["rejected_quadrant"] == res["quadrant"]
@@ -307,8 +318,8 @@ def test_intensity_display():
     client = TestClient(app)
     resp = client.post("/predict", data={"text": "I'm absolutely buzzing with excitement and joy", "lang": "en"})
     assert resp.status_code == 200
-    matches = re.findall(r"hx-vals='([^']+)'", resp.text)
-    assert any(json.loads(m).get("intensity") == "alta" for m in matches)
+    matches = _extract_hx_vals(resp.text)
+    assert any(m.get("intensity") == "alta" for m in matches)
 
     resp_leaf = client.post("/tree", data={
         "quadrant": "alta_positiva", "path": "yes.yes.yes.yes",
